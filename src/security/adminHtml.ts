@@ -11,11 +11,35 @@ export function expiredConsentHtml(): string {
 }
 export function dashboardHtml(csrf: string, nonce: string): string {
   return shell(`<small>COVE RESONANCE</small><h1>网易云 · 安全扫码登录</h1><p id="status" role="status" aria-live="polite">正在检查状态…</p><p class="note">使用网易云官方 App 扫码并亲自确认。二维码和登录会话不会进入聊天。登录仅保留在服务器内存，免费服务休眠或重启后需重新扫码。</p><button id="qr">生成登录二维码</button><button id="disconnect" class="secondary">断开网易云并撤销 MCP 授权</button><img id="image" hidden alt="网易云登录二维码"><p id="message" role="status" aria-live="polite"></p><button id="revoke" class="secondary">撤销全部 ChatGPT 授权</button><button id="logout" class="secondary">退出管理页</button><script nonce="${nonce}">
-const csrf=${JSON.stringify(csrf)};let timer=0,ended=false;const $=id=>document.getElementById(id);
-async function api(path,body){const r=await fetch('/admin/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-cove-csrf':csrf},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw Error(r.status===401?'管理登录已过期，请刷新页面重新登录。':'操作未完成，请稍后重试。');return r.json()}
-async function status(){const s=await api('status');$('status').textContent=s.bound?'已保存本次扫码登录会话；一起听连接需在 ChatGPT 中单独验证。':'尚未登录网易云。'}
-async function poll(){try{const s=await api('qr/check',{});$('message').textContent=s.code===801?'等待扫码…':s.code===802?'已扫码，请在网易云 App 中确认。':s.code===803?'已登录。现在可以回到 ChatGPT 验证一起听连接。':'二维码已过期，请重新生成。';if(s.code===803||s.code===800){ended=true;$('image').hidden=true;$('image').removeAttribute('src');$('qr').disabled=false;await status()}if(!ended)timer=setTimeout(poll,3000)}catch(e){$('message').textContent=e.message;$('qr').disabled=false}}
-$('qr').onclick=async()=>{clearTimeout(timer);ended=false;$('qr').disabled=true;try{const s=await api('qr/start',{});$('image').src=s.image;$('image').hidden=false;$('message').textContent='请用网易云 App 扫码。';timer=setTimeout(poll,3000)}catch(e){$('message').textContent=e.message;$('qr').disabled=false}};
+const csrf=${JSON.stringify(csrf)};let timer=0,ended=true,polling=false,expires=0;const $=id=>document.getElementById(id);
+async function api(path,body){const r=await fetch('/admin/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-cove-csrf':csrf},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw Object.assign(Error(r.status===401?'管理登录已过期，请刷新页面重新登录。':'操作未完成，请稍后重试。'),{status:r.status});return r.json()}
+async function status(){const s=await api('status');$('status').textContent=s.bound?'已保存本次扫码登录会话；一起听连接需在 ChatGPT 中单独验证。':'尚未登录网易云。';return s.bound}
+function finish(message){ended=true;clearTimeout(timer);$('image').hidden=true;$('image').removeAttribute('src');$('qr').disabled=false;$('message').textContent=message}
+async function poll(){
+  if(ended||polling||document.hidden)return;
+  clearTimeout(timer);polling=true;
+  try{
+    const s=await api('qr/check',{});
+    if(ended)return;
+    if(s.code===803||s.code===800){
+      const bound=await status();
+      finish(bound?'已登录。现在可以回到 ChatGPT 验证一起听连接。':'二维码已过期，请重新生成。');
+    }else{
+      $('message').textContent=s.code===802?'已扫码，请在网易云 App 中确认。':'等待扫码…';
+    }
+  }catch(e){
+    if(ended)return;
+    if(e.status===401||e.status===403)finish('管理登录已失效，请刷新页面重新登录。');
+    else if(Date.now()>=expires)finish('暂时无法确认扫码结果，请刷新查看登录状态。');
+    else $('message').textContent='连接暂时中断，正在重新检查扫码结果…';
+  }finally{
+    polling=false;
+    if(!ended&&!document.hidden)timer=setTimeout(poll,3000);
+  }
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void poll()});
+window.addEventListener('online',()=>void poll());
+$('qr').onclick=async()=>{clearTimeout(timer);$('qr').disabled=true;try{const s=await api('qr/start',{});expires=Date.now()+180000;ended=false;$('image').src=s.image;$('image').hidden=false;$('message').textContent='请用网易云 App 扫码。';timer=setTimeout(poll,3000)}catch(e){$('message').textContent=e.message;$('qr').disabled=false}};
 $('disconnect').onclick=async()=>{if(!confirm('停止本服务器连接，并撤销全部 ChatGPT 授权？这不会撤销网易云已签发的登录会话。'))return;ended=true;clearTimeout(timer);try{await api('disconnect',{});location.assign('/admin')}catch(e){$('message').textContent=e.message}};
 $('revoke').onclick=async()=>{if(!confirm('撤销全部 ChatGPT 授权？之后需要重新连接。'))return;try{await api('revoke',{});$('message').textContent='已撤销全部 ChatGPT 授权。'}catch(e){$('message').textContent=e.message}};
 $('logout').onclick=async()=>{try{await api('logout',{});location.assign('/admin')}catch(e){$('message').textContent=e.message}};status().catch(e=>$('message').textContent=e.message);
