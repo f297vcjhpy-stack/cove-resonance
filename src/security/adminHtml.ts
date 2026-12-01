@@ -39,7 +39,7 @@ async function poll(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void poll()});
 window.addEventListener('online',()=>void poll());
-$('qr').onclick=async()=>{clearTimeout(timer);$('qr').disabled=true;try{const s=await api('qr/start',{});expires=Date.now()+180000;ended=false;$('image').src=s.image;$('image').hidden=false;$('message').textContent='请用网易云 App 扫码。';timer=setTimeout(poll,3000)}catch(e){$('message').textContent=e.message;$('qr').disabled=false}};
+$('qr').onclick=async()=>{clearTimeout(timer);$('qr').disabled=true;try{const s=await api('qr/start',{});expires=Date.now()+(s.pending?s.remainingMs:180000);ended=false;if(s.pending){$('message').textContent='正在继续检查之前的扫码…';void poll();return;}$('image').src=s.image;$('image').hidden=false;$('message').textContent='请用网易云 App 扫码。';timer=setTimeout(poll,3000)}catch(e){$('message').textContent=e.message;$('qr').disabled=false}};
 $('disconnect').onclick=async()=>{if(!confirm('停止本服务器连接，并撤销全部 ChatGPT 授权？这不会撤销网易云已签发的登录会话。'))return;ended=true;clearTimeout(timer);try{await api('disconnect',{});location.assign('/admin')}catch(e){$('message').textContent=e.message}};
 $('revoke').onclick=async()=>{if(!confirm('撤销全部 ChatGPT 授权？之后需要重新连接。'))return;try{await api('revoke',{});$('message').textContent='已撤销全部 ChatGPT 授权。'}catch(e){$('message').textContent=e.message}};
 $('logout').onclick=async()=>{try{await api('logout',{});location.assign('/admin')}catch(e){$('message').textContent=e.message}};status().catch(e=>$('message').textContent=e.message);
