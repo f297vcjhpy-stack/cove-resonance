@@ -32,7 +32,7 @@ export function createSecureGateway(options: Options) {
   app.disable("x-powered-by");
   // Global endpoint limits deliberately ignore untrusted forwarding headers.
   const rateLimit = { keyGenerator: () => "cove-global" };
-  const diagnosticPaths = new Set(["/register", "/authorize", "/token", "/revoke", "/admin", "/admin/login", "/admin/consent", "/mcp/music", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp/music"]);
+  const diagnosticPaths = new Set(["/register", "/authorize", "/token", "/revoke", "/admin", "/admin/login", "/admin/consent", "/admin/qr/start", "/admin/qr/check", "/mcp/music", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp/music"]);
   app.use((req, res, next) => {
     if (options.observe && diagnosticPaths.has(req.path)) {
       const endpoint = req.path, started = Date.now();
