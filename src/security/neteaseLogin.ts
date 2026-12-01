@@ -33,12 +33,22 @@ export class NeteaseQrApi implements QrApi {
     return { key, image };
   }
   async check(key: string) {
-    const result = await this.call("check", key);
+    let result;
+    try { result = await this.call("check", key); } catch (error) {
+      console.warn("NetEase QR check: SDK call failed");
+      throw error;
+    }
     const code = Number(result.code);
-    if (![800, 801, 802, 803].includes(code)) throw new Error("Invalid NetEase QR status");
+    if (![800, 801, 802, 803].includes(code)) {
+      console.warn("NetEase QR check: unexpected status", Number.isInteger(code) && code >= 0 && code <= 999 ? code : "missing");
+      throw new Error("Invalid NetEase QR status");
+    }
     if (code !== 803) return { code };
     const cookie = result.cookie;
-    if (typeof cookie !== "string" || !/(?:^|;\s*)MUSIC_U=[^;\s]+/.test(cookie) || cookie.length > 32_000 || /[\r\n]/.test(cookie)) throw new Error("Invalid NetEase login session");
+    if (typeof cookie !== "string" || !/(?:^|;\s*)MUSIC_U=[^;\s]+/.test(cookie) || cookie.length > 32_000 || /[\r\n]/.test(cookie)) {
+      console.warn("NetEase QR check: authorization completed without a usable session");
+      throw new Error("Invalid NetEase login session");
+    }
     return { code, cookie };
   }
 }
