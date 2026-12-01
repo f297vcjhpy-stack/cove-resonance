@@ -114,7 +114,8 @@ export function createSecureGateway(options: Options) {
   app.get("/admin/status", (_req, res) => res.json({ bound: host.bound, storage: "memory-only" }));
   app.post("/admin/qr/start", async (_req, res) => {
     const s = res.locals.session as Session;
-    if (s.busy || s.qr && s.qr.until > now()) { res.sendStatus(409); return; }
+    if (s.busy) { res.sendStatus(429); return; }
+    if (s.qr && s.qr.until > now()) { res.json({ pending: true, remainingMs: s.qr.until - now() }); return; }
     s.busy = true;
     try {
       if (host.bound) { res.status(409).json({ error: "disconnect_before_switching_accounts" }); return; }
