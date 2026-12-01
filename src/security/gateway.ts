@@ -128,16 +128,20 @@ export function createSecureGateway(options: Options) {
     if (!pending || pending.until <= now()) { s.qr = undefined; res.json({ code: 800 }); return; }
     if (s.busy || now() - pending.lastPoll < 2500) { res.sendStatus(429); return; }
     pending.lastPoll = now(); s.busy = true;
+    let stage = "qr_provider_check_failed";
     try {
       const result = await qr.check(pending.key);
       if (s.qr !== pending || session(req) !== s) { res.sendStatus(409); return; }
       if (result.code === 803) {
-        s.qr = undefined;
         if (!result.cookie || host.bound) { res.sendStatus(409); return; }
+        stage = "qr_session_save_failed";
         await host.replace(result.cookie);
+        s.qr = undefined;
       } else if (result.code === 800) s.qr = undefined;
       // Never serialize the provider result: it contains the login cookie on success.
       res.json({ code: result.code });
+    } catch {
+      res.status(stage === "qr_session_save_failed" ? 503 : 502).json({ error: stage });
     } finally { s.busy = false; }
   });
   app.post("/admin/disconnect", async (_req, res) => {
