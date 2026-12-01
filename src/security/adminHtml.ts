@@ -31,7 +31,7 @@ async function poll(){
     if(ended)return;
     if(e.status===401||e.status===403)finish('管理登录已失效，请刷新页面重新登录。');
     else if(Date.now()>=expires)finish('暂时无法确认扫码结果，请刷新查看登录状态。');
-    else $('message').textContent='连接暂时中断，正在重新检查扫码结果…';
+    else $('message').textContent=e.status===502?'服务器暂时无法查询网易云，正在重试…':e.status===503?'服务器暂时无法保存登录，正在重试…':'连接暂时中断，正在重新检查扫码结果…';
   }finally{
     polling=false;
     if(!ended&&!document.hidden)timer=setTimeout(poll,3000);
