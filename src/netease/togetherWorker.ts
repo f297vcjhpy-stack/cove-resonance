@@ -543,10 +543,13 @@ export class TogetherWorker {
     return progressMs;
   }
 
+  private httpControlPending = false;
+
   private async controlPlayback(
     commandType: "PLAY" | "PAUSE" | "GOTO",
     requestedTargetSongId?: string,
   ): Promise<PlaybackControlResult> {
+    if (this.httpControlPending) throw new Error("HTTP playback control already pending.");
     if (this.pendingPlaybackControl) {
       throw new Error(
         `NetEase playback control already pending: ${this.pendingPlaybackControl.commandType}`,
@@ -556,7 +559,12 @@ export class TogetherWorker {
 
     const realtimeStatus = this.realtime.getStatus();
     if (!realtimeStatus.connected) {
-      throw new Error("NetEase realtime is not connected; refusing unconfirmed playback control.");
+      this.httpControlPending = true;
+      try {
+        return await this.controlViaHttp(this.roomId, commandType, requestedTargetSongId);
+      } finally {
+        this.httpControlPending = false;
+      }
     }
 
     const senderId = this.status.accountId;
@@ -628,6 +636,48 @@ export class TogetherWorker {
     }
 
     return await confirmation;
+  }
+
+  // Confirm the resulting shared state from the room, never from the POST alone.
+  private async controlViaHttp(
+    roomId: string, commandType: "PLAY" | "PAUSE" | "GOTO", requested?: string,
+  ): Promise<PlaybackControlResult> {
+    const account = this.status.accountId;
+    if (!account) throw new Error("NetEase account identity is unavailable.");
+    const checkRoom = () => {
+      if (this.roomId !== roomId || this.status.accountId !== account)
+        throw new Error("Room or account changed during playback control.");
+    };
+    const before = await this.client.getPlaying(roomId);
+    checkRoom();
+    const from = before.songId;
+    const songId = commandType === "GOTO" ? requested : from;
+    const baseline = before.serverSeq;
+    if (!from || !songId || baseline === undefined || before.playStatus === "UNKNOWN" ||
+        (this.lastPlaybackServerSeq !== null && baseline < this.lastPlaybackServerSeq))
+      throw new Error("No current sequenced playback state for HTTP control.");
+    const playStatus = commandType === "PAUSE" ? "PAUSE" : "PLAY";
+    const clientSeq = this.nextPlaybackClientSeq++;
+    await this.client.reportPlaybackCommand({
+      roomId, commandType, playStatus, clientSeq, formerSongId: from, targetSongId: songId,
+      progress: commandType === "GOTO" ? 0 : before.progress,
+    });
+    const deadline = Date.now() + (this.options.playbackControlTimeoutMs ?? 8000);
+    for (let attempt = 0; attempt < 12 && Date.now() < deadline; attempt++) {
+      checkRoom();
+      const current = await this.client.getPlaying(roomId);
+      checkRoom();
+      const seq = current.serverSeq;
+      if (seq !== undefined && seq > baseline && seq >= (this.lastPlaybackServerSeq ?? 0)
+          && current.songId === songId && current.playStatus === playStatus) {
+        const now = Date.now();
+        void this.applyPlayback(current, now, "http").catch(() => {});
+        return { ok: true, confirmed: true, commandType, roomId, songId, playStatus,
+          progressMs: current.progress, clientSeq, serverSeq: seq, confirmedAt: new Date(now).toISOString() };
+      }
+      await sleep(Math.min(500, Math.max(0, deadline - Date.now())));
+    }
+    throw new Error("Playback command sent but no newer matching room state was confirmed.");
   }
 
   private confirmPendingPlaybackControl(event: RealtimePlaybackEvent): void {
@@ -906,3 +956,4 @@ export function createTogetherWorker(
     stateSink,
   });
 }
+
