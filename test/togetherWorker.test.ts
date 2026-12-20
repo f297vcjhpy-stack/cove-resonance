@@ -1066,3 +1066,28 @@ test("leaveTogether is a confirmed no-op when authoritative status is already ou
   assert.equal(result.roomId, null);
   assert.equal(worker.getStatus().phase, "waiting_invite");
 });
+
+test("HTTP resume requires a newer matching room state while NIM is offline", async () => {
+  const worker = new TogetherWorker({ cookie: "", enabled: false, onEvent: () => {}, playbackControlTimeoutMs: 100 });
+  let seq = 7;
+  let sent = 0;
+  const state = { songId: "42", progress: 0, playStatus: "PAUSE", serverSeq: 7 };
+  Object.assign(worker, {
+    roomId: "room", status: { accountId: "owner" }, handlePlaying: async () => {},
+    client: {
+      getPlaying: async () => ({ ...state }),
+      reportPlaybackCommand: async () => {
+        sent++;
+        state.playStatus = "PLAY";
+        state.serverSeq = seq;
+      },
+    },
+  });
+  await assert.rejects(worker.resumePlayback(), /no newer matching/);
+  seq++;
+  state.playStatus = "PAUSE";
+  const result = await worker.resumePlayback();
+  assert.equal(result.serverSeq, 8);
+  assert.equal(result.playStatus, "PLAY");
+  assert.equal(sent, 2);
+});
