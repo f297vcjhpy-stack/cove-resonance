@@ -24,10 +24,10 @@ test("sealed registrations reject tampering, different owner, resource and unkno
   assert.equal(await new RegisteredClients(secret, new URL("https://different.test/mcp/music"), origins).getClient(registered.client_id), undefined);
   assert.equal(await store.getClient("unknown-old-client-id"), undefined);
 });
-test("sealed registrations expire and respect updated callback policy", async () => {
+test("sealed registrations survive reauthorization and respect updated callback policy", async () => {
   let now = Date.now();
   const store = new RegisteredClients(secret, resource, origins, () => now), registered = await store.registerClient(metadata);
   assert.equal(await new RegisteredClients(secret, resource, new Set()).getClient(registered.client_id), undefined);
   now += 31 * 86400_000;
-  assert.equal(await store.getClient(registered.client_id), undefined);
+  assert.deepEqual(await store.getClient(registered.client_id), registered);
 });
