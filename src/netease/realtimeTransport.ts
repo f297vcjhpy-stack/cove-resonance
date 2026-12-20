@@ -465,6 +465,7 @@ export class NeteaseRealtimeTransport {
 
     this.connecting = this.connectInternal(options)
       .catch((error) => {
+        this.stopSession?.();
         this.recordConnectionError(error);
         throw error;
       })
@@ -492,11 +493,9 @@ export class NeteaseRealtimeTransport {
     console.log("NetEase NIM ChatRoom runtime initialized once for this process");
   }
 
-  // Isolate the short-lived IM bootstrap client in a child process.
-  // node-nim cleanup can occasionally spin a native HTTP thread on Linux and
-  // starve the whole Bridge process. The child only obtains the fresh ChatRoom
-  // enter ticket; the parent kills it afterwards so the OS tears down all
-  // native bootstrap threads without depending on SDK cleanup.
+  // Keep the isolated IM session alive while its chatroom is active.
+  private stopSession: (() => void) | null = null;
+
   private async requestEnterTicket(
     credentials: RealtimeCredentials,
     roomNumber: number,
@@ -524,6 +523,17 @@ export class NeteaseRealtimeTransport {
       stdio: ["ignore", "ignore", "pipe", "ipc"],
     });
 
+    const stop = () => {
+      if (this.stopSession === stop) this.stopSession = null;
+      if (child.exitCode === null && child.signalCode === null && !child.killed) {
+        child.kill("SIGKILL");
+      }
+    };
+    this.stopSession = stop;
+    child.once("close", () => {
+      if (this.stopSession === stop) this.stopSession = null;
+      void rm(dataDir, { recursive: true, force: true }).catch(() => {});
+    });
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer | string) => {
       stderr = (stderr + String(chunk)).slice(-2000);
@@ -594,23 +604,9 @@ export class NeteaseRealtimeTransport {
 
       console.log("NetEase NIM enter ticket acquired in isolated bootstrap child");
       return result;
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGKILL");
-      }
-      await new Promise<void>((resolve) => {
-        if (child.exitCode !== null || child.signalCode !== null) {
-          resolve();
-          return;
-        }
-        const timer = setTimeout(resolve, 1000);
-        timer.unref?.();
-        child.once("exit", () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-      await rm(dataDir, { recursive: true, force: true }).catch(() => {});
+    } catch (error) {
+      stop();
+      throw error;
     }
   }
 
@@ -761,6 +757,7 @@ export class NeteaseRealtimeTransport {
     }
     this.roomNumber = roomNumber;
 
+    this.stopSession?.();
     const [requestCode, requestLoginData] =
       await this.requestEnterTicket(options.credentials, roomNumber);
     if (generation !== this.generation) return;
@@ -789,8 +786,6 @@ export class NeteaseRealtimeTransport {
     });
     try {
       await Promise.race([entered, timeout]);
-      if (generation !== this.generation) return;
-
       if (generation !== this.generation) return;
       this.activeMemberProfile = options.memberProfile ?? null;
       this.status.connected = true;
@@ -880,6 +875,7 @@ export class NeteaseRealtimeTransport {
 
   async disconnect(): Promise<void> {
     this.generation += 1;
+    this.stopSession?.();
     for (const [messageId, pending] of this.pendingSends) {
       clearTimeout(pending.timeout);
       pending.reject(new Error("NIM ChatRoom disconnected before send completed"));
