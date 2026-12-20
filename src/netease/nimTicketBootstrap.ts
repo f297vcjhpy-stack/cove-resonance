@@ -99,7 +99,6 @@ process.on("message", (raw: unknown) => {
     });
 });
 
-// Never perform node-nim cleanup in this process. The parent kills this
-// short-lived process after it receives a result, so the OS tears down all
-// native NIM threads even if the SDK cleanup path is unhealthy.
+// The parent owns this isolated IM session. Avoid orphaning native threads.
+process.once("disconnect", () => process.kill(process.pid, "SIGKILL"));
 setInterval(() => {}, 60_000);
