@@ -81,6 +81,7 @@ export class TogetherWorker {
   private previousPlayStatus: PlayingState["playStatus"] = "UNKNOWN";
   private joinedPending = false;
   private lastHeartbeatAt = 0;
+  private realtimeBusy = false;
   private lastRealtimeAttemptAt = 0;
   private lastPlaybackServerSeq: number | null = null;
   private lastPlaybackReconcileAt = 0;
@@ -370,7 +371,7 @@ export class TogetherWorker {
       } else if (remote.chatRoomId && remote.chatRoomId !== this.chatRoomId) {
         this.chatRoomId = remote.chatRoomId;
       }
-      if (remote.chatRoomId) await this.ensureRealtime(remote.roomId, remote.chatRoomId);
+      if (remote.chatRoomId) void this.ensureRealtime(remote.roomId, remote.chatRoomId);
     } else if (this.roomId) {
       this.leaveRoom("一起听已经结束了。我会继续等你的下一次邀请。");
     }
@@ -408,7 +409,8 @@ export class TogetherWorker {
     ) return;
 
     const now = Date.now();
-    if (now - this.lastRealtimeAttemptAt < 10_000) return;
+    if (this.realtimeBusy || now - this.lastRealtimeAttemptAt < 10_000) return;
+    this.realtimeBusy = true;
     this.lastRealtimeAttemptAt = now;
 
     try {
@@ -420,6 +422,7 @@ export class TogetherWorker {
         this.accountProfile = await this.client.getAccountProfile();
         this.status.accountId = this.accountProfile.id;
       }
+      if (this.roomId !== roomId || this.chatRoomId !== chatRoomId) return;
       await this.realtime.connect({
         roomId,
         chatRoomId,
@@ -433,9 +436,12 @@ export class TogetherWorker {
       });
       console.log(`NetEase NIM realtime connected: roomId=${roomId} chatRoomId=${chatRoomId}`);
     } catch (error) {
+      if (this.roomId !== roomId || this.chatRoomId !== chatRoomId) return;
       this.realtime.recordConnectionError(error);
       const detail = error instanceof Error ? error.message : "unknown error";
       console.error(`NetEase NIM realtime connect failed: ${detail}`);
+    } finally {
+      this.realtimeBusy = false;
     }
   }
 
@@ -470,7 +476,7 @@ export class TogetherWorker {
       const accepted = await this.client.acceptInvite(invite.roomId, invite.inviterId);
       this.enterRoom(accepted.roomId ?? invite.roomId, accepted.chatRoomId);
       if (accepted.roomId && accepted.chatRoomId) {
-        await this.ensureRealtime(accepted.roomId, accepted.chatRoomId);
+        void this.ensureRealtime(accepted.roomId, accepted.chatRoomId);
       }
     } catch (error) {
       this.handledInvites.delete(invite.roomId);
