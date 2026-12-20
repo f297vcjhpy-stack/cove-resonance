@@ -621,7 +621,12 @@ export class NeteaseRealtimeTransport {
       const code = readNumber(args[2]);
       const pending = this.pendingEnter;
       if (!pending || room !== pending.roomNumber || pending.generation !== this.generation) return;
-      if (step !== 5) return;
+      if (step !== 5) {
+        if (code !== null && code !== 200 && code !== 0) {
+          this.status.lastError = `NIM enter step=${step} code=${code}`;
+        }
+        return;
+      }
       this.pendingEnter = null;
       if (code === 200) pending.resolve();
       else pending.reject(new Error(`NIM chatroom auth failed${code === null ? "" : ` code=${code}`}`));
@@ -739,10 +744,11 @@ export class NeteaseRealtimeTransport {
       credentialsReady: true,
       lastPlaybackEvent: this.status.lastPlaybackEvent,
       lastChatMessage: this.status.lastChatMessage,
-      lastError: null,
+      lastError: this.status.roomId === options.roomId ? this.status.lastError : null,
     };
 
     await this.ensureRuntime();
+    if (generation !== this.generation) return;
     const chatroom = this.chatroom;
     if (!chatroom) throw new Error("NIM realtime runtime is unavailable");
 
@@ -757,6 +763,7 @@ export class NeteaseRealtimeTransport {
 
     const [requestCode, requestLoginData] =
       await this.requestEnterTicket(options.credentials, roomNumber);
+    if (generation !== this.generation) return;
     if (requestCode !== 200 || !requestLoginData) {
       throw new Error(`NIM chatroom enter ticket failed code=${requestCode}`);
     }
@@ -818,6 +825,7 @@ export class NeteaseRealtimeTransport {
         );
       }
 
+      if (generation !== this.generation) return;
       this.activeMemberProfile = options.memberProfile ?? null;
       this.status.connected = true;
       this.status.lastError = null;
