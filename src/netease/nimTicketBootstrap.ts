@@ -67,7 +67,18 @@ async function run(request: BootstrapRequest): Promise<[number, string]> {
     throw new Error("NIM login failed" + (loginCode === null ? "" : " code=" + loginCode));
   }
 
-  return await plugin.chatRoomRequestEnterAsync(request.roomNumber, null, "");
+  // Keep the authenticated client alive during transient connection failures.
+  // The parent still enforces the overall bootstrap deadline.
+  for (const delay of [0, 600, 1500]) {
+    if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    const [code, ticket] = await plugin.chatRoomRequestEnterAsync(request.roomNumber, null, "");
+    if (code === 200 && typeof ticket === "string" && ticket.trim()) return [code, ticket];
+    if ((code !== 415 && code !== 200) || delay === 1500) {
+      throw new Error(`NIM chatroom enter ticket failed code=${code}` +
+        (code === 200 ? " (empty ticket)" : ""));
+    }
+  }
+  throw new Error("NIM ticket retry limit reached");
 }
 
 let started = false;
