@@ -69,11 +69,13 @@ async function run(request: BootstrapRequest): Promise<[number, string]> {
 
   // Keep the authenticated client alive during transient connection failures.
   // The parent still enforces the overall bootstrap deadline.
-  for (const delay of [0, 600, 1500]) {
+  // 20001 means the SDK has not completed login yet.
+  const delays = [300, 700, 1500, 3000];
+  for (const [attempt, delay] of delays.entries()) {
     if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay));
     const [code, ticket] = await plugin.chatRoomRequestEnterAsync(request.roomNumber, null, "");
     if (code === 200 && typeof ticket === "string" && ticket.trim()) return [code, ticket];
-    if ((code !== 415 && code !== 200) || delay === 1500) {
+    if (![200, 415, 20001].includes(code) || attempt === delays.length - 1) {
       throw new Error(`NIM chatroom enter ticket failed code=${code}` +
         (code === 200 ? " (empty ticket)" : ""));
     }
