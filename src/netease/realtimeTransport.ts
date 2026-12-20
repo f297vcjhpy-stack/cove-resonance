@@ -791,44 +791,48 @@ export class NeteaseRealtimeTransport {
       await Promise.race([entered, timeout]);
       if (generation !== this.generation) return;
 
-      const profile = options.memberProfile;
-      if (profile?.nick || profile?.avatar) {
-        const memberUpdate: Record<string, unknown> = {
-          account_id_: options.credentials.accId,
-          ...(profile.nick ? { nick_: profile.nick.trim() } : {}),
-          ...(profile.avatar ? { avatar_: profile.avatar.trim() } : {}),
-        };
-        const [, updateCode] = await chatroom.updateMyRoomRoleAsync(
-          roomNumber,
-          memberUpdate,
-          false,
-          "",
-          null,
-          "",
-        );
-        if (updateCode !== 200) {
-          throw new Error(`NIM ChatRoom member profile update failed code=${updateCode}`);
-        }
-
-        const [, lookupCode, members] = await chatroom.getMemberInfoByIDsAsync(
-          roomNumber,
-          [options.credentials.accId],
-          null,
-          "",
-        );
-        if (lookupCode !== 200) {
-          throw new Error(`NIM ChatRoom member profile verify failed code=${lookupCode}`);
-        }
-        const ownMember = asRecord(members[0]);
-        console.log(
-          `NetEase ChatRoom member profile synced: nick=${readString(ownMember.nick_) ? "present" : "empty"} avatar=${readString(ownMember.avatar_) ? "present" : "empty"}`,
-        );
-      }
-
       if (generation !== this.generation) return;
       this.activeMemberProfile = options.memberProfile ?? null;
       this.status.connected = true;
       this.status.lastError = null;
+      // Profile metadata is optional once room authentication has succeeded.
+      void (async () => {
+        const profile = options.memberProfile;
+        if (profile?.nick || profile?.avatar) {
+          const memberUpdate: Record<string, unknown> = {
+            account_id_: options.credentials.accId,
+            ...(profile.nick ? { nick_: profile.nick.trim() } : {}),
+            ...(profile.avatar ? { avatar_: profile.avatar.trim() } : {}),
+          };
+          const [, updateCode] = await chatroom.updateMyRoomRoleAsync(
+            roomNumber,
+            memberUpdate,
+            false,
+            "",
+            null,
+            "",
+          );
+          if (updateCode !== 200) {
+            throw new Error(`NIM ChatRoom member profile update failed code=${updateCode}`);
+          }
+
+          if (generation !== this.generation || !this.status.connected) return;
+          const [, lookupCode, members] = await chatroom.getMemberInfoByIDsAsync(
+            roomNumber,
+            [options.credentials.accId],
+            null,
+            "",
+          );
+          if (lookupCode !== 200) {
+            throw new Error(`NIM ChatRoom member profile verify failed code=${lookupCode}`);
+          }
+          const ownMember = asRecord(members[0]);
+          console.log(
+            `NetEase ChatRoom member profile synced: nick=${readString(ownMember.nick_) ? "present" : "empty"} avatar=${readString(ownMember.avatar_) ? "present" : "empty"}`,
+          );
+        }
+
+      })().catch(() => console.warn("NIM optional member profile sync failed"));
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
       if (this.pendingEnter?.generation === generation) this.pendingEnter = null;
